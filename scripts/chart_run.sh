@@ -115,7 +115,55 @@ export GIT_INDEX_FILE="$PWD/chart.idx"
 tree=$("${G[@]}" write-tree)
 commit=$("${G[@]}" "${BOT[@]}" commit-tree "$tree" -m "$msg · $(date -u +%Y-%m-%dT%H:%MZ)")
 unset GIT_INDEX_FILE
-if "${G[@]}" push -q -f "$remote" "$commit:refs/heads/chart-data"; then
+# 올리기 — 세 번까지 다시 해 본다. 그래도 안 되면(한 번에 크게 올리다 서버가 거절 — 처음 옮길 때 약 1.4GB 에서
+# 'Internal Server Error' 가 났다) 임시 가지 chart-upload 에 약 CHART_STAGE_MB 씩 쌓아 올린 뒤 마지막 커밋만 올린다
+# (그때는 거의 모든 내용이 이미 서버에 있다). 임시 가지는 다 올린 뒤 지운다. chart-data 는 그대로 커밋 하나다.
+stage_push() {
+  local list n i parent="" c t
+  list=$(mktemp -d)
+  python3 - "$list" "${CHART_STAGE_MB:-300}" <<'PY' || return 1
+import os, sys
+out, lim = sys.argv[1], int(sys.argv[2]) * 2**20
+files = []
+for dp, _, fs in os.walk("chart.out"):
+    for f in fs:
+        p = os.path.join(dp, f)
+        files.append((os.path.relpath(p, "chart.out"), os.path.getsize(p)))
+files.sort(key=lambda x: (x[0] == "charts.json", x[0]))   # 목록(charts.json)은 맨 끝에
+groups, cur, size = [], [], 0
+for f, n in files:
+    if cur and size + n > lim:
+        groups.append(cur); cur, size = [], 0
+    cur.append(f); size += n
+if cur: groups.append(cur)
+for i, g in enumerate(groups):
+    open(os.path.join(out, "%03d" % i), "wb").write(b"".join(x.encode() + b"\0" for x in g))
+print(len(groups), "묶음으로 나눠 올린다")
+PY
+  export GIT_INDEX_FILE="$PWD/chart.stage.idx"
+  rm -f "$GIT_INDEX_FILE"
+  for i in "$list"/*; do
+    "${G[@]}" --work-tree=chart.out add --pathspec-from-file="$i" --pathspec-file-nul || { unset GIT_INDEX_FILE; return 1; }
+    t=$("${G[@]}" write-tree)
+    c=$("${G[@]}" "${BOT[@]}" commit-tree "$t" ${parent:+-p "$parent"} -m "chart-upload $(basename "$i")")
+    "${G[@]}" push -q -f "$remote" "$c:refs/heads/chart-upload" || { unset GIT_INDEX_FILE; echo "나눠 올리기 실패($(basename "$i"))"; return 1; }
+    parent=$c
+  done
+  unset GIT_INDEX_FILE
+  rm -rf "$list" chart.stage.idx
+}
+push_chart() {
+  local t
+  for t in 1 2 3; do
+    "${G[@]}" push -q -f "$remote" "$commit:refs/heads/chart-data" && return 0
+    echo "올리기 실패($t번째)"
+    [ "$t" -lt 3 ] && sleep $(( t * ${CHART_RETRY_SEC:-30} ))
+  done
+  stage_push || return 1
+  "${G[@]}" push -q -f "$remote" "$commit:refs/heads/chart-data" || return 1
+  "${G[@]}" push -q "$remote" :refs/heads/chart-upload 2>/dev/null || true
+}
+if push_chart; then
   echo "올림 — $msg"
   final_status done
 else
