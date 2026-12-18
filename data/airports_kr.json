@@ -1,0 +1,33 @@
+{
+ "note": "ATIS 를 모을 국내 공항 — 앱(thdenfl-source/Map js/04-map.js AIRPORTS_KR)과 같은 목록. 앱에 공항을 더하거나 빼면 여기도 고친다.",
+ "icao": [
+  "RKJB",
+  "RKJJ",
+  "RKJK",
+  "RKJY",
+  "RKNN",
+  "RKNS",
+  "RKNW",
+  "RKNY",
+  "RKPC",
+  "RKPD",
+  "RKPK",
+  "RKPS",
+  "RKPU",
+  "RKRN",
+  "RKSG",
+  "RKSI",
+  "RKSM",
+  "RKSO",
+  "RKSS",
+  "RKSW",
+  "RKTA",
+  "RKTH",
+  "RKTI",
+  "RKTL",
+  "RKTN",
+  "RKTP",
+  "RKTU",
+  "RKTY"
+ ]
+}

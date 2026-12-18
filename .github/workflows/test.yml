@@ -1,0 +1,31 @@
+# 수집기 단위 검사 — PR 마다(그리고 main 에 들어갈 때) 돈다. 바깥 사이트는 부르지 않는다
+# (tests/fixtures/ 의 실제 응답 일부로 풀기를 본다).
+name: 테스트
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 반복 스크립트 문법
+        run: for f in scripts/*.sh; do bash -n "$f"; done
+      - name: ATIS 공항 목록(data/airports_kr.json)
+        run: python3 -c "import sys; sys.path.insert(0, 'scripts'); import atis_scrape as a; n = len(a.airports()); print(n, '곳'); sys.exit(0 if n >= 10 else 1)"
+      - name: NOTAM 수집기
+        run: python3 -m unittest scripts/test_notam_scrape.py
+      - name: eAIP 수집기
+        run: python3 -m unittest scripts/test_aip_scrape.py
+      - name: 차트 수집기
+        run: python3 -m unittest scripts/test_chart_scrape.py
+      - name: 기상 중계기
+        run: python3 -m unittest scripts/test_wx_relay.py
