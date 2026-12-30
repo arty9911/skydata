@@ -47,7 +47,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: 수집기 단위 검사(사이트를 부르지 않는다)
-        run: python3 -m unittest scripts/test_notam_scrape.py
+        run: python3 -m unittest scripts/test_notam_scrape.py scripts/test_notam_mirror.py
 
       - name: 2시간 간격으로 받아 notam-data 가지에 올리기
         env:

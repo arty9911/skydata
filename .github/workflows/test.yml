@@ -22,7 +22,7 @@ jobs:
       - name: ATIS 공항 목록(data/airports_kr.json)
         run: python3 -c "import sys; sys.path.insert(0, 'scripts'); import atis_scrape as a; n = len(a.airports()); print(n, '곳'); sys.exit(0 if n >= 10 else 1)"
       - name: NOTAM 수집기
-        run: python3 -m unittest scripts/test_notam_scrape.py
+        run: python3 -m unittest scripts/test_notam_scrape.py scripts/test_notam_mirror.py
       - name: eAIP 수집기
         run: python3 -m unittest scripts/test_aip_scrape.py
       - name: 차트 수집기
