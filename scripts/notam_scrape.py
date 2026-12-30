@@ -72,6 +72,7 @@ class Client:
         self.base = None
         self.pause = pause
         self.n = 0
+        self.errs = []      # 호스트마다 왜 못 받았는가 — 로그 · status.error 로 남긴다
         self.open = opener or self._open
 
     @staticmethod
@@ -99,7 +100,20 @@ class Client:
                 return body
             except Exception as e:  # noqa: BLE001
                 err = e
+                self.errs.append(f"{b.split('://')[0]} {why(e)}")
         raise err
+
+
+def why(e):
+    """실패 까닭을 짧게 — 'URLError' 만으로는 막혔는지 · 끊겼는지 · 이름을 못 찾았는지 알 수 없다."""
+    r = getattr(e, "reason", None)
+    if isinstance(e, urllib.error.HTTPError):
+        s = f"HTTP {e.code}"
+    elif r is not None:
+        s = f"{type(e).__name__}: {r}"
+    else:
+        s = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+    return s[:120]
 
 
 def window(now):
@@ -558,6 +572,8 @@ def main():
     except Exception as e:  # noqa: BLE001
         status["list"] = f"err {type(e).__name__}"
         rows, total = [], 0
+    if cli.errs:
+        status["error"] = " · ".join(dict.fromkeys(cli.errs))[:300]
     kml = []
     if rows:
         try:

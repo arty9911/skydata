@@ -16,6 +16,7 @@ every=${EVERY_SEC:-7200}
 remote=${NOTAM_REMOTE:-"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"}
 end=$(( $(date +%s) + run_sec ))
 n=0
+ok_n=0
 
 while :; do
   t0=$(date +%s); n=$((n + 1))
@@ -24,7 +25,7 @@ while :; do
   if timeout 600 python3 scripts/notam_scrape.py > notam.new.json && python3 - <<'PY'
 import json, sys
 d = json.load(open("notam.new.json"))
-print(d.get("generated"), d.get("count"), "/", d.get("total"), d.get("status"))
+print(d.get("generated"), d.get("count"), "/", d.get("total"), d.get("status"), flush=True)
 ok = (d.get("count") or 0) > 0 and str(d.get("status", {}).get("list", "")).startswith("ok")
 sys.exit(0 if ok else 1)
 PY
@@ -35,7 +36,7 @@ PY
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
                 commit -q -m "NOTAM $(date -u +%Y-%m-%dT%H:%MZ)" \
          && git push -q -f "$remote" notam-data ); then
-      echo "#$n 올림"
+      echo "#$n 올림"; ok_n=$((ok_n + 1))
     else
       echo "#$n 올리기 실패 — 다음 차례에 다시"
     fi
@@ -44,7 +45,10 @@ PY
   fi
 
   next=$(( t0 + every ))
-  if [ "$next" -ge "$end" ]; then echo "끝 (${n}회)"; break; fi
+  if [ "$next" -ge "$end" ]; then echo "끝 (${n}회 중 ${ok_n}회 올림)"; break; fi
   now=$(date +%s)
   [ "$next" -gt "$now" ] && sleep $(( next - now ))
 done
+# 한 번도 못 올렸으면 작업을 실패로 끝낸다 — 그래야 Actions 에 빨간 표시가 뜬다.
+# (예전에는 사이트가 막혀도 '성공'으로 끝나 자료가 멈춘 것을 아무도 몰랐다.)
+if [ "$ok_n" -eq 0 ]; then echo "::error::NOTAM 을 한 번도 받지 못했습니다 — 위 status.error 를 보십시오"; exit 1; fi
