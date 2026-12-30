@@ -174,6 +174,18 @@ class Paging(unittest.TestCase):
         cli = ns.Client(opener=opener, pause=0)
         rows, total, _ = ns.fetch_list(cli, NOW)
         self.assertEqual((rows, total, cli.base), ([], 0, "http://aim.koca.go.kr"))
+        self.assertEqual(cli.errs, ["https ConnectionResetError: reset"])
+
+    def test_error_reason(self):
+        import urllib.error
+
+        def opener(url, data):
+            raise urllib.error.URLError(TimeoutError("timed out"))
+        cli = ns.Client(opener=opener, pause=0)
+        with self.assertRaises(urllib.error.URLError):
+            ns.fetch_list(cli, NOW)
+        self.assertEqual(cli.errs, ["https URLError: timed out", "http URLError: timed out"])
+        self.assertEqual(ns.why(urllib.error.HTTPError("u", 403, "Forbidden", None, None)), "HTTP 403")
 
     def test_kml_chunks(self):
         sent = []
