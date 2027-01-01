@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import unittest
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -317,6 +318,68 @@ class Whole(unittest.TestCase):
         self.assertFalse(A.good_enough({**ok, "status": {"ad": "ok 3/18"}}))
         self.assertFalse(A.good_enough({**ok, "replace": {}}))
         self.assertFalse(A.good_enough({}))
+
+
+class ConnectRetry(unittest.TestCase):
+    """연결이 막혔을 때(시간 초과 · 끊김) 몇 초 쉬고 다시 해 보는가 — 사이트를 부르지 않는다."""
+
+    def test_timeout_then_ok(self):
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) <= len(A.HOSTS):                 # 첫 바퀴는 두 호스트 다 시간 초과
+                raise TimeoutError("timed out")
+            return b"ok"
+
+        cli = A.Client(opener=flaky, pause=0, retry_wait=0)
+        self.assertEqual(cli.get("/x"), "ok")
+        self.assertEqual(cli.base, A.HOSTS[0])
+        self.assertEqual(cli.n, 1)                        # 요청 수는 한 번으로 센다
+        self.assertEqual(calls, ["http://aim.koca.go.kr/x", "https://aim.koca.go.kr/x", "http://aim.koca.go.kr/x"])
+
+    def test_urlerror_retry_exhausted(self):
+        calls = []
+
+        def dead(url):
+            calls.append(url)
+            raise urllib.error.URLError(TimeoutError("timed out"))
+
+        cli = A.Client(opener=dead, pause=0, retry_wait=0)
+        with self.assertRaises(urllib.error.URLError):
+            cli.get("/x")
+        self.assertEqual(len(calls), len(A.HOSTS) * A.CONNECT_TRIES)   # 두 호스트 × 세 바퀴
+        self.assertEqual(cli.n, 1)
+
+    def test_http_error_not_retried(self):
+        calls = []
+
+        def notfound(url):
+            calls.append(url)
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+        cli = A.Client(opener=notfound, pause=0, retry_wait=0)
+        with self.assertRaises(urllib.error.HTTPError):
+            cli.get("/x")
+        self.assertEqual(len(calls), len(A.HOSTS))        # 사이트가 답했으니 한 번씩만
+
+    def test_known_host_retried(self):
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) < 3:
+                raise ConnectionResetError("reset")
+            return b"ok"
+
+        cli = A.Client(opener=flaky, pause=0, retry_wait=0)
+        cli.base = "http://aim.koca.go.kr"
+        self.assertEqual(cli.get("/x"), "ok")
+        self.assertEqual(calls, ["http://aim.koca.go.kr/x"] * 3)       # 정해진 호스트 하나만
+
+    def test_short_timeout(self):
+        self.assertLessEqual(A.CONNECT_TIMEOUT, 25)       # 60초 두 번(120초)을 버리지 않게
+        self.assertGreaterEqual(A.CONNECT_TRIES, 2)
 
 
 if __name__ == "__main__":
