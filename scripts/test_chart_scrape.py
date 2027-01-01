@@ -85,6 +85,20 @@ class Links(unittest.TestCase):
         C.get_bytes(cli, "/eaipPub/Package/X/pdf/AD/RKSS/(2-1) AD CHART.pdf")
         self.assertTrue(log[-1].endswith("/pdf/AD/RKSS/(2-1)%20AD%20CHART.pdf"))
 
+    def test_pdf_connect_retry(self):
+        calls = []
+
+        def flaky(url):
+            calls.append(url)
+            if len(calls) == 1:
+                raise TimeoutError("timed out")
+            return b"%PDF-1.4"
+
+        cli = A.Client(opener=flaky, pause=0, retry_wait=0)
+        self.assertEqual(C.get_bytes(cli, "/eaipPub/Package/X/pdf/AD/RKSS/(2-1) AD CHART.pdf"), b"%PDF-1.4")
+        self.assertEqual(len(calls), 2)                   # http 가 막히면 https 로 이어 받는다
+        self.assertEqual(cli.base, "https://aim.koca.go.kr")
+
 
 class Scrape(unittest.TestCase):
     def setUp(self):

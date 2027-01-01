@@ -23,7 +23,8 @@
 사이트 부담
   앞 자료(--prev)가 같은 판이고 7일 안에 만든 것이면 판 목록 한 번만 보고 끝낸다
   (종료 코드 3 — '바뀐 것 없음'). 새 판이면 약 26번(목차 1 · AD 2 19곳 · ENR 6) 받는다.
-  요청 사이 2초를 쉰다. 워크플로는 하루 한 번 깬다.
+  요청 사이 2초를 쉰다. 연결이 막히면(시간 초과 · 끊김) 한 번 25초씩, 호스트를 세 바퀴까지 ·
+  8초 쉬며 다시 해 본다. 워크플로는 하루 한 번 깬다.
 
 출력(표준 출력, JSON)
   { "format": 1, "published": "2026-11-25", "generated": "...Z", "source": "aim.koca.go.kr",
@@ -43,6 +44,7 @@ import math
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from html.parser import HTMLParser
 
@@ -52,38 +54,66 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/126.0 Safari/537.36 (+https://github.com/thdenfl-source/Map)")
 PAUSE = 2.0          # 요청 사이 쉼(초)
 FRESH_DAYS = 7       # 같은 판이면 이 기간 안에는 다시 받지 않는다
+# 연결이 막혔을 때(2027-01-01 관측: GitHub 작업 → 사이트 TCP 연결이 간헐적으로 응답 없이 60초씩 버려졌다)
+# 한 번 기다리는 시간을 60초 → 25초로 줄이고, 두 호스트를 한 바퀴 돌 때마다 8초 쉬며 세 번까지 돌게 한다.
+# 60초 × 두 호스트 한 번이면 120초를 그냥 버리고 끝나 재시도할 틈이 없었다.
+CONNECT_TIMEOUT = 25
+CONNECT_TRIES = 3
+RETRY_WAIT = 8.0
 FT = 3.28084
 
 
 # ── 받기 ──────────────────────────────────────────────────────────────
-class Client:
-    """http 가 먼저 — 이 사이트는 https(443)가 끊기는 일이 잦다."""
+def _retryable(e):
+    """다시 해 볼 만한 실패 — 사이트가 답하기 전에 연결이 막힌 것(시간 초과 · 끊김 · 이름 못 찾음).
+    HTTP 4xx/5xx 는 사이트가 답한 것이니 다시 해 봐야 같다 — 그냥 넘긴다."""
+    return (isinstance(e, (TimeoutError, ConnectionError, urllib.error.URLError))
+            and not isinstance(e, urllib.error.HTTPError))
 
-    def __init__(self, opener=None, pause=PAUSE):
+
+class Client:
+    """http 가 먼저 — 이 사이트는 https(443)가 끊기는 일이 잦다.
+    연결이 막혔으면(TimeoutError · URLError) 몇 초 쉬고 다시 해 본다."""
+
+    def __init__(self, opener=None, pause=PAUSE, tries=CONNECT_TRIES, retry_wait=RETRY_WAIT):
         self.base = None
         self.pause = pause
         self.n = 0
+        self.tries = tries
+        self.retry_wait = retry_wait
         self.open = opener or self._open
 
     @staticmethod
     def _open(url):
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,*/*"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=CONNECT_TIMEOUT) as r:
             return r.read()
 
-    def get(self, path):
+    def fetch(self, path):
+        """path 를 bytes 로 받는다 — 받을 호스트를 한 바퀴 돌고, 연결이 막혔으면 쉬었다가 다시 돈다.
+        Client.get 과 chart_scrape.get_bytes 가 함께 쓴다."""
         if self.n and self.pause:
             time.sleep(self.pause)
         self.n += 1
+        hosts = [self.base] if self.base else list(HOSTS)
         err = None
-        for b in ([self.base] if self.base else list(HOSTS)):
-            try:
-                body = self.open(b + path)
-                self.base = b
-                return body.decode("utf-8", "replace")
-            except Exception as e:  # noqa: BLE001
-                err = e
+        for t in range(max(1, self.tries)):
+            for b in hosts:
+                try:
+                    body = self.open(b + path)
+                    self.base = b
+                    return body
+                except Exception as e:  # noqa: BLE001
+                    err = e
+            if t + 1 >= self.tries or not _retryable(err):
+                break
+            print(f"  연결이 막혔다({type(err).__name__}) — {self.retry_wait:g}초 뒤 다시: {path}", file=sys.stderr)
+            if self.retry_wait:
+                time.sleep(self.retry_wait)
         raise err
+
+    def get(self, path):
+        return self.fetch(path).decode("utf-8", "replace")
 
 
 # ── HTML 표 풀기 ──────────────────────────────────────────────────────

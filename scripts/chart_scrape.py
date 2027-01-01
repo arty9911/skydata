@@ -120,20 +120,8 @@ def enr_charts(html):
 
 # ── 받기 ──────────────────────────────────────────────────────────────
 def get_bytes(cli, path):
-    """Client 와 같은 host 순서 · 쉼으로 바이너리를 받는다."""
-    if cli.n and cli.pause:
-        time.sleep(cli.pause)
-    cli.n += 1
-    q = urllib.parse.quote(path, safe="/()-._,~")
-    err = None
-    for b in ([cli.base] if cli.base else list(A.HOSTS)):
-        try:
-            body = cli.open(b + q)
-            cli.base = b
-            return body
-        except Exception as e:  # noqa: BLE001
-            err = e
-    raise err
+    """Client.fetch 와 같은 host 순서 · 쉼 · 연결 재시도로 바이너리를 받는다."""
+    return cli.fetch(urllib.parse.quote(path, safe="/()-._,~"))
 
 
 def _sha1(b):

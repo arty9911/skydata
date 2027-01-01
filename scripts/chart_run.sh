@@ -8,12 +8,31 @@
 #    올리므로, 안 바뀐 PDF 는 다시 올라가지 않는다(git 이 이미 있는 내용으로 안다). main 은 건드리지 않는다.
 # ④ 진행 상황을 'chart-status' 가지(status.json 한 장)에 30초마다 올린다 — 앱이 '서버가 모으는 중 44%' ·
 #    '이번 수집 실패(사유)' 를 보여 준다. 상태: starting → listing → fetching → done | failed
+# ⑤ 사이트에 닿지 못해 이번 수집이 실패하면 15분(900초) 쉬고 한 번 더 해 본다 — 첫 요청이 막혀 실패해도
+#    다음 날까지 기다리지 않는다(scripts/aip_scrape.py 의 연결 재시도와 함께). 차트.yml 이 아니라 이 스크립트가
+#    스스로 다시 돈다 — 두 번째는 남은 작업 시간을 넘기지 않게 수집 시간을 줄인다.
 #
 #   CHART_REMOTE — 올릴 곳(기본: 이 저장소). 시험할 때 바꾼다.
 #   CHART_FORCE=1 — 같은 판이어도 다시 본다(수동 실행에서)
 #   CHART_SCRAPE — 수집기 대신 돌릴 것(시험용) · CHART_TICK — 진행 올리는 간격(초, 기본 30)
+#   CHART_RETRY_WAIT — 실패한 뒤 다시 해 보기까지 쉬는 시간(초, 기본 900 = 15분)
+#   CHART_JOB_BUDGET — 이 작업에 쓸 수 있는 시간(초, 기본 2940 = 49분 — chart.yml 의 timeout-minutes: 50 아래)
 set -u
+self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 cd "$(dirname "$0")/.."
+
+# ⑤ 실패하면 15분 뒤 한 번 더 — CHART_TRIED 로 한 번만 돈다
+if [ -z "${CHART_TRIED:-}" ]; then
+  t0=$(date +%s)
+  if CHART_TRIED=1 bash "$self"; then exit 0; fi
+  wait_sec=${CHART_RETRY_WAIT:-900}
+  echo "차트 수집이 실패했습니다 — 사이트 연결이 잠깐 막힌 것일 수 있어 ${wait_sec}초 뒤 한 번 더 해 봅니다."
+  sleep "$wait_sec"
+  left=$(( ${CHART_JOB_BUDGET:-2940} - ($(date +%s) - t0) - 60 ))
+  if [ "$left" -lt 300 ]; then echo "남은 작업 시간이 모자라 다시 하지 않는다"; exit 1; fi
+  CHART_TRIED=1 CHART_SCRAPE_TIMEOUT=$(( left < 2400 ? left : 2400 )) bash "$self"
+  exit $?
+fi
 
 remote=${CHART_REMOTE:-"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"}
 G=(git --git-dir=chart.git)
@@ -82,7 +101,7 @@ force=()
 ) &
 ticker=$!
 
-timeout 2400 python3 "${CHART_SCRAPE:-scripts/chart_scrape.py}" "${prev[@]}" "${force[@]}" --out chart.out --progress chart.progress.json
+timeout "${CHART_SCRAPE_TIMEOUT:-2400}" python3 "${CHART_SCRAPE:-scripts/chart_scrape.py}" "${prev[@]}" "${force[@]}" --out chart.out --progress chart.progress.json
 rc=$?
 kill "$ticker" 2>/dev/null; wait "$ticker" 2>/dev/null
 rm -f chart.tick.json
